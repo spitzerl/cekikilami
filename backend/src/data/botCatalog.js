@@ -54,3 +54,43 @@ export const GENRE_QUERIES = {
   krautrock: ['Can', 'Neu!', 'Faust', 'Amon Düül II', 'Tangerine Dream'],
   dungeon_synth: ['Mortiis', 'Depressive Silence', 'Fief', 'Lustmord', 'Atrium Carceri'],
 };
+
+export const GENRE_KEYS = Object.keys(GENRE_QUERIES);
+
+function hashName(name) {
+  let hash = 0;
+  for (const character of String(name).toLowerCase()) {
+    hash = (hash * 31 + character.codePointAt(0)) >>> 0;
+  }
+  return hash;
+}
+
+// Names from the pool map to distinct genres so a bot keeps the same musical
+// identity between sessions. Generated fallback names ("Bot 1"...) are hashed.
+const TASTE_BY_NAME = new Map(
+  BOT_NAMES_POOL.map((name, index) => [name, GENRE_KEYS[index % GENRE_KEYS.length]])
+);
+
+export function assignBotGenres(bots) {
+  const usedGenres = new Set();
+
+  return bots.map((bot) => {
+    const preferred = TASTE_BY_NAME.get(bot.name)
+      || GENRE_KEYS[hashName(bot.name) % GENRE_KEYS.length];
+    let genre = preferred;
+
+    if (usedGenres.has(genre)) {
+      const start = GENRE_KEYS.indexOf(genre);
+      for (let offset = 1; offset <= GENRE_KEYS.length; offset += 1) {
+        const candidate = GENRE_KEYS[(start + offset) % GENRE_KEYS.length];
+        if (!usedGenres.has(candidate)) {
+          genre = candidate;
+          break;
+        }
+      }
+    }
+
+    usedGenres.add(genre);
+    return { bot, genre };
+  });
+}

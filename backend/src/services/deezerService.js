@@ -1,10 +1,12 @@
 import { BOT_TRACKS, GENRE_QUERIES } from '../data/botCatalog.js';
 import { DEEZER } from '../config/game.js';
 import { normalizeTitle, shuffle, uniqueBy } from '../utils/normalize.js';
+import { trackKey } from '../utils/tracks.js';
 import { requireAudioUrl, requireCoverUrl } from '../security/media.js';
 import { detectAudioExtension, saveUpload } from './uploadService.js';
 
 const cache = new Map();
+const recentBotTracks = new Map();
 
 function normalizeTrack(track) {
   if (!track?.preview) return null;
@@ -69,6 +71,49 @@ function writeCache(key, value) {
   cache.set(key, { value, expiresAt: Date.now() + DEEZER.cacheTtlMs });
 }
 
+function pruneRecentBotTracks(now = Date.now()) {
+  for (const [key, expiresAt] of recentBotTracks) {
+    if (expiresAt <= now) recentBotTracks.delete(key);
+  }
+}
+
+function isRecentBotTrack(track) {
+  const key = trackKey(track);
+  if (!key) return false;
+
+  const expiresAt = recentBotTracks.get(key);
+  if (!expiresAt) return false;
+  if (expiresAt <= Date.now()) {
+    recentBotTracks.delete(key);
+    return false;
+  }
+  return true;
+}
+
+// Remember which tracks bots already submitted so later sessions do not loop
+// on the same handful of songs. The history is bounded and expires.
+export function rememberBotTracks(tracks) {
+  const expiresAt = Date.now() + DEEZER.botHistoryTtlMs;
+  pruneRecentBotTracks();
+
+  for (const track of tracks) {
+    const key = trackKey(track);
+    if (!key) continue;
+    recentBotTracks.delete(key);
+    recentBotTracks.set(key, expiresAt);
+  }
+
+  while (recentBotTracks.size > DEEZER.botHistoryMaxEntries) {
+    const oldestKey = recentBotTracks.keys().next().value;
+    if (oldestKey === undefined) break;
+    recentBotTracks.delete(oldestKey);
+  }
+}
+
+export function clearBotTrackHistory() {
+  recentBotTracks.clear();
+}
+
 export async function searchTracks(query = '', { limit = 25 } = {}) {
   const trimmed = typeof query === 'string' ? query.trim().slice(0, 100) : '';
   const url = trimmed
@@ -128,12 +173,20 @@ export async function saveTrackPreview(previewUrl) {
   return saveUpload(buffer, extension);
 }
 
-export async function getBotTracks(genre, limit, deadline = Infinity) {
+export async function getBotTracks(
+  genre,
+  limit,
+  deadline = Infinity,
+  { buffer = 0 } = {}
+) {
   const artists = shuffle(GENRE_QUERIES[genre] || []);
+  const maxResults = Math.max(1, limit + buffer);
   const tracks = [];
 
+  const isAcceptable = (track) => Boolean(trackKey(track)) && !isRecentBotTrack(track);
+
   for (const artist of artists.slice(0, 2)) {
-    if (tracks.length >= limit || Date.now() >= deadline) break;
+    if (tracks.length >= maxResults || Date.now() >= deadline) break;
     try {
       const results = await searchTracks(artist, { limit: 25 });
       const candidates = shuffle(results)
@@ -143,38 +196,41 @@ export async function getBotTracks(genre, limit, deadline = Infinity) {
           file_path: track.preview,
           cover_url: track.cover,
         }))
-        .filter((track) => track.file_path);
+        .filter((track) => track.file_path && isAcceptable(track));
       tracks.push(...candidates);
     } catch (error) {
       console.warn(`Deezer indisponible pour le bot (${artist}):`, error.message);
     }
   }
 
-  const unique = uniqueBy(
-    tracks,
-    (track) => `${normalizeTitle(track.title)}::${normalizeTitle(track.artist)}`
-  ).slice(0, limit);
+  const unique = uniqueBy(tracks, trackKey).slice(0, maxResults);
 
-  if (unique.length < limit) {
-    for (const fallback of shuffle(BOT_TRACKS)) {
-      if (unique.length >= limit) break;
-      if (unique.some((track) => normalizeTitle(track.title) === normalizeTitle(fallback.title))) {
-        continue;
+  if (unique.length < maxResults) {
+    // Prefer tracks that were not used recently. If the small offline catalog
+    // is exhausted, allow it to cycle rather than leaving bots without music.
+    for (const allowRecent of [false, true]) {
+      for (const fallback of shuffle(BOT_TRACKS)) {
+        if (unique.length >= maxResults) break;
+        if (!allowRecent && isRecentBotTrack(fallback)) continue;
+        const key = trackKey(fallback);
+        if (!key) continue;
+        if (unique.some((track) => trackKey(track) === key)) continue;
+        try {
+          unique.push({
+            title: fallback.title,
+            artist: fallback.artist,
+            file_path: requireAudioUrl(fallback.file_path, 'filePath'),
+            cover_url: null,
+          });
+        } catch {
+          // Ignore an invalid catalog entry.
+        }
       }
-      try {
-        unique.push({
-          title: fallback.title,
-          artist: fallback.artist,
-          file_path: requireAudioUrl(fallback.file_path, 'filePath'),
-          cover_url: null,
-        });
-      } catch {
-        // Ignore an invalid catalog entry.
-      }
+      if (unique.length >= maxResults) break;
     }
   }
 
-  return unique.slice(0, limit);
+  return unique.slice(0, maxResults);
 }
 
 export function buildBlindTestOptions(correctTrack, allTracks = []) {
@@ -219,4 +275,5 @@ export async function mapWithConcurrency(items, limit, callback) {
 
 export function clearDeezerCache() {
   cache.clear();
+  clearBotTrackHistory();
 }

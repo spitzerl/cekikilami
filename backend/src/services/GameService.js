@@ -33,15 +33,17 @@ import {
   TRACK_INFO_MODES,
   UPLOAD_LIMITS,
 } from '../config/game.js';
-import { BOT_NAMES_POOL, GENRE_QUERIES } from '../data/botCatalog.js';
+import { assignBotGenres, BOT_NAMES_POOL } from '../data/botCatalog.js';
 import {
   buildBlindTestOptions,
   getBotTracks,
   mapWithConcurrency,
+  rememberBotTracks,
   saveTrackPreview,
 } from './deezerService.js';
 import { cleanupOrphanUploads, deleteUpload, deleteUploadsForMusics } from './uploadService.js';
 import { shuffle } from '../utils/normalize.js';
+import { allocateDistinctTracks } from '../utils/tracks.js';
 
 const VALID_PHASES = ['waiting', 'selection', 'voting', 'results'];
 
@@ -814,27 +816,36 @@ export default class GameService {
 
     const players = await Player.findBySession(session.id);
     const bots = players.filter((player) => player.is_bot);
-    const genres = Object.keys(GENRE_QUERIES);
+    const botTastes = assignBotGenres(bots);
     const limit = session.max_musics_per_player;
     const deadline = Date.now() + DEEZER.botGenerationBudgetMs;
+    const buffer = limit * Math.max(0, bots.length - 1);
 
-    const generated = await mapWithConcurrency(bots, DEEZER.botConcurrency, async (bot) => {
-      const genre = genres[bot.id % genres.length];
-      try {
-        return {
-          bot,
-          genre,
-          tracks: await getBotTracks(genre, limit, deadline),
-        };
-      } catch (error) {
-        console.warn(`Bot generation failed for ${bot.name}:`, error.message);
-        return { bot, genre, tracks: [] };
+    const generated = await mapWithConcurrency(
+      botTastes,
+      DEEZER.botConcurrency,
+      async ({ bot, genre }) => {
+        try {
+          return {
+            bot,
+            genre,
+            tracks: await getBotTracks(genre, limit, deadline, { buffer }),
+          };
+        } catch (error) {
+          console.warn(`Bot generation failed for ${bot.name}:`, error.message);
+          return { bot, genre, tracks: [] };
+        }
       }
-    });
+    );
 
-    const botTracks = generated.flatMap(({ bot, genre, tracks }) => tracks
-      .slice(0, limit)
+    const selected = allocateDistinctTracks(generated, limit);
+    const botTracks = selected.flatMap(({ bot, genre, tracks }) => tracks
       .map((track) => ({ bot, genre, track })));
+    rememberBotTracks(botTracks.map(({ track }) => track));
+
+    if (botTastes.length > 0) {
+      this.log(code, `Bot tastes: ${botTastes.map(({ bot, genre }) => `${bot.name}=${genre}`).join(', ')}`);
+    }
 
     const materialized = await mapWithConcurrency(
       botTracks,

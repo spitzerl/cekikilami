@@ -222,6 +222,63 @@ test('bot generation is bounded and uses the cached Deezer helper', async () => 
   assert.equal(result.rows[0].count, 1);
 });
 
+test('bots never submit the same track twice in a session', async () => {
+  const created = await createSession(context.request, 'Host');
+  for (let index = 0; index < 2; index += 1) {
+    await context.request
+      .post(`/api/sessions/${created.session.code}/bots`)
+      .set(auth(created.token))
+      .expect(200);
+  }
+
+  await context.request
+    .post(`/api/sessions/${created.session.code}/config`)
+    .set(auth(created.token))
+    .send({ maxMusicsPerPlayer: 2 })
+    .expect(200);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith('https://api.deezer.com/')) {
+      return new Response(JSON.stringify({
+        data: Array.from({ length: 5 }, (_, index) => ({
+          id: index + 1,
+          title: `Shared Catalog ${index + 1}`,
+          artist: { name: 'Shared Artist' },
+          preview: `https://cdns-preview-e.dzcdn.net/stream/shared-${index + 1}.mp3`,
+          album: { cover_medium: 'https://e-cdns-images.dzcdn.net/images/cover/shared.jpg' },
+        })),
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(testAudioBuffer(), {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg' },
+    });
+  };
+
+  try {
+    clearDeezerCache();
+    await context.request
+      .post(`/api/sessions/${created.session.code}/start-selection`)
+      .set(auth(created.token))
+      .expect(200);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearDeezerCache();
+  }
+
+  const result = await pool.query(
+    `SELECT m.title
+     FROM musics m
+     JOIN players p ON p.id = m.player_id
+     JOIN sessions s ON s.id = m.session_id
+     WHERE s.code = $1 AND p.is_bot`,
+    [created.session.code]
+  );
+  assert.equal(result.rows.length, 4);
+  assert.equal(new Set(result.rows.map((row) => row.title)).size, 4);
+});
+
 test('bots vote as soon as the ballot opens', async () => {
   const created = await createSession(context.request, 'Host');
   const botState = await context.request
