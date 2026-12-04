@@ -7,6 +7,7 @@ import {
 } from '../../src/data/botCatalog.js';
 import {
   clearDeezerCache,
+  getBotGenres,
   getBotTracks,
   rememberBotTracks,
 } from '../../src/services/deezerService.js';
@@ -16,15 +17,50 @@ test('bots get a valid and distinct musical genre', () => {
   const bots = BOT_NAMES_POOL.slice(0, 10).map((name) => ({ name }));
   const assigned = assignBotGenres(bots);
 
-  assert.equal(new Set(assigned.map(({ genre }) => genre)).size, bots.length);
-  for (const { genre } of assigned) assert.ok(GENRE_KEYS.includes(genre));
+  assert.equal(new Set(assigned.map(({ genre }) => genre.key)).size, bots.length);
+  for (const { genre } of assigned) assert.ok(GENRE_KEYS.includes(genre.key));
 });
 
 test('bot genres are not tied to the bot name', () => {
   const bots = Array.from({ length: 5 }, () => ({ name: 'Bot 1' }));
   const assigned = assignBotGenres(bots);
 
-  assert.equal(new Set(assigned.map(({ genre }) => genre)).size, bots.length);
+  assert.equal(new Set(assigned.map(({ genre }) => genre.key)).size, bots.length);
+});
+
+test('Deezer genres are merged with the curated catalog', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    if (target === 'https://api.deezer.com/genre') {
+      return new Response(JSON.stringify({
+        data: [
+          { id: 0, name: 'Tous' },
+          { id: 457, name: 'Livres audio' },
+          { id: 52, name: 'Chanson française' },
+          { id: 132, name: 'Pop' },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    throw new Error(`Unexpected fetch: ${target}`);
+  };
+
+  try {
+    clearDeezerCache();
+    const genres = await getBotGenres();
+    const keys = genres.map(({ key }) => key);
+    const labels = genres.map(({ label }) => label);
+
+    assert.ok(keys.includes('metal'));
+    assert.ok(keys.includes('deezer:52'));
+    assert.ok(labels.includes('Chanson française'));
+    assert.ok(!keys.includes('deezer:0'));
+    assert.ok(!keys.includes('deezer:457'));
+    assert.ok(!keys.includes('deezer:132'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearDeezerCache();
+  }
 });
 
 test('distinct track allocation never repeats a track between bots', () => {

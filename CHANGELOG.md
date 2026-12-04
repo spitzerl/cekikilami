@@ -5,6 +5,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [1.0.0-beta.19] — 2026-12-04
 
+### Ajouté
+
+- Les bots peuvent désormais piocher dans tous les genres musicaux exposés par l’API Deezer, en complément des genres spécialisés déjà disponibles ; les listes de genres et d’artistes sont mises en cache.
+
 ### Modifié
 
 - Chaque bot reçoit désormais un goût musical propre et distinct des autres bots du salon, sans lien avec son prénom.

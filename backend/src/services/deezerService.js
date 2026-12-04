@@ -1,4 +1,4 @@
-import { BOT_TRACKS, GENRE_QUERIES } from '../data/botCatalog.js';
+import { BOT_TRACKS, CURATED_GENRES, GENRE_QUERIES } from '../data/botCatalog.js';
 import { DEEZER } from '../config/game.js';
 import { normalizeTitle, shuffle, uniqueBy } from '../utils/normalize.js';
 import { trackKey } from '../utils/tracks.js';
@@ -173,13 +173,85 @@ export async function saveTrackPreview(previewUrl) {
   return saveUpload(buffer, extension);
 }
 
+async function getDeezerGenreArtists(id) {
+  const cacheKey = `deezer:genre:${id}:artists`;
+  const cached = readCache(cacheKey);
+  if (cached) return cached;
+
+  const payload = await fetchJson(`https://api.deezer.com/genre/${id}/artists?limit=25`);
+  const artists = (Array.isArray(payload?.data) ? payload.data : [])
+    .map((artist) => artist?.name)
+    .filter((name) => typeof name === 'string' && name.trim().length > 0);
+
+  writeCache(cacheKey, artists);
+  return artists;
+}
+
+export async function getDeezerGenres() {
+  const cacheKey = 'deezer:genres';
+  const cached = readCache(cacheKey);
+  if (cached) return cached;
+
+  const payload = await fetchJson('https://api.deezer.com/genre');
+  const genres = (Array.isArray(payload?.data) ? payload.data : [])
+    .filter((genre) => (
+      genre
+      && genre.id !== 0 // "Tous" is an aggregate, not a taste.
+      && genre.id !== 457 // "Livres audio" is not music.
+      && typeof genre.name === 'string'
+      && genre.name.trim().length > 0
+    ))
+    .map((genre) => ({
+      key: `deezer:${genre.id}`,
+      label: genre.name,
+      id: genre.id,
+      source: 'deezer',
+    }));
+
+  writeCache(cacheKey, genres);
+  return genres;
+}
+
+// Curated genres bring finer-grained tastes; Deezer's public list adds the
+// broader categories it exposes (chanson française, blues, musiques du monde…).
+export async function getBotGenres() {
+  try {
+    const deezerGenres = await getDeezerGenres();
+    const curatedLabels = new Set(
+      CURATED_GENRES.map((genre) => genre.label.trim().toLowerCase())
+    );
+    const extraGenres = deezerGenres.filter(
+      (genre) => !curatedLabels.has(genre.label.trim().toLowerCase())
+    );
+    return [...CURATED_GENRES, ...extraGenres];
+  } catch (error) {
+    console.warn('Genres Deezer indisponibles:', error.message);
+    return CURATED_GENRES;
+  }
+}
+
+async function resolveGenreArtists(genre) {
+  if (Array.isArray(genre?.artists) && genre.artists.length > 0) {
+    return genre.artists;
+  }
+  if (genre?.source === 'deezer' && genre.id) {
+    try {
+      return await getDeezerGenreArtists(genre.id);
+    } catch (error) {
+      console.warn(`Deezer indisponible pour le genre ${genre.label}:`, error.message);
+      return [];
+    }
+  }
+  return GENRE_QUERIES[genre] || [];
+}
+
 export async function getBotTracks(
   genre,
   limit,
   deadline = Infinity,
   { buffer = 0 } = {}
 ) {
-  const artists = shuffle(GENRE_QUERIES[genre] || []);
+  const artists = shuffle(await resolveGenreArtists(genre));
   const maxResults = Math.max(1, limit + buffer);
   const tracks = [];
 

@@ -59,10 +59,21 @@ export const GENRE_QUERIES = {
 
 export const GENRE_KEYS = Object.keys(GENRE_QUERIES);
 
+export const CURATED_GENRES = GENRE_KEYS.map((key) => ({
+  key,
+  label: key,
+  artists: GENRE_QUERIES[key],
+  source: 'curated',
+}));
+
 // Each bot gets its own genre for the room. The assignment is random and never
 // derived from the bot's name, so two bots always cover different tastes.
-export function assignBotGenres(bots) {
-  const genres = shuffle(GENRE_KEYS);
+export function assignBotGenres(bots, availableGenres = CURATED_GENRES) {
+  const genres = shuffle(
+    Array.isArray(availableGenres) && availableGenres.length > 0
+      ? availableGenres
+      : CURATED_GENRES
+  );
 
   return bots.map((bot, index) => ({
     bot,

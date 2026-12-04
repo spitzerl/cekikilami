@@ -36,6 +36,7 @@ import {
 import { assignBotGenres, BOT_NAMES_POOL } from '../data/botCatalog.js';
 import {
   buildBlindTestOptions,
+  getBotGenres,
   getBotTracks,
   mapWithConcurrency,
   rememberBotTracks,
@@ -72,6 +73,10 @@ function sanitizeOwnMusic(music) {
 
 function sessionLogTag(code) {
   return crypto.createHash('sha256').update(String(code)).digest('hex').slice(0, 8);
+}
+
+function genreLabel(genre) {
+  return typeof genre === 'string' ? genre : genre?.label || genre?.key || 'inconnu';
 }
 
 function pickNextHost(players, currentHostId) {
@@ -816,7 +821,8 @@ export default class GameService {
 
     const players = await Player.findBySession(session.id);
     const bots = players.filter((player) => player.is_bot);
-    const botTastes = assignBotGenres(bots);
+    const availableGenres = bots.length > 0 ? await getBotGenres() : [];
+    const botTastes = assignBotGenres(bots, availableGenres);
     const limit = session.max_musics_per_player;
     const deadline = Date.now() + DEEZER.botGenerationBudgetMs;
     const buffer = limit * Math.max(0, bots.length - 1);
@@ -844,7 +850,9 @@ export default class GameService {
     rememberBotTracks(botTracks.map(({ track }) => track));
 
     if (botTastes.length > 0) {
-      this.log(code, `Bot tastes: ${botTastes.map(({ bot, genre }) => `${bot.name}=${genre}`).join(', ')}`);
+      this.log(code, `Bot tastes: ${botTastes
+        .map(({ bot, genre }) => `${bot.name}=${genreLabel(genre)}`)
+        .join(', ')}`);
     }
 
     const materialized = await mapWithConcurrency(
@@ -874,7 +882,7 @@ export default class GameService {
           coverUrl: track.cover_url ? requireCoverUrl(track.cover_url, 'coverUrl') : null,
           fileSize,
         });
-        this.log(code, `Bot ${bot.name} (${genre}) submitted: ${track.title} by ${track.artist}`);
+        this.log(code, `Bot ${bot.name} (${genreLabel(genre)}) submitted: ${track.title} by ${track.artist}`);
       } catch (error) {
         await deleteUpload(filePath);
         console.warn(`Unable to save bot track ${track.title}:`, error.message);
