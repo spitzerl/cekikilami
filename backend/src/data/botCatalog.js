@@ -1,3 +1,5 @@
+import { shuffle } from '../utils/normalize.js';
+
 export const BOT_NAMES_POOL = [
   'Lucas', 'Hugo', 'Arthur', 'Thomas', 'Léa', 'Camille', 'Manon', 'Chloé', 'Emma', 'Nathan',
   'Enzo', 'Louis', 'Clara', 'Sarah', 'Inès', 'Maëlys', 'Jade', 'Léo', 'Gabriel', 'Paul',
@@ -57,40 +59,13 @@ export const GENRE_QUERIES = {
 
 export const GENRE_KEYS = Object.keys(GENRE_QUERIES);
 
-function hashName(name) {
-  let hash = 0;
-  for (const character of String(name).toLowerCase()) {
-    hash = (hash * 31 + character.codePointAt(0)) >>> 0;
-  }
-  return hash;
-}
-
-// Names from the pool map to distinct genres so a bot keeps the same musical
-// identity between sessions. Generated fallback names ("Bot 1"...) are hashed.
-const TASTE_BY_NAME = new Map(
-  BOT_NAMES_POOL.map((name, index) => [name, GENRE_KEYS[index % GENRE_KEYS.length]])
-);
-
+// Each bot gets its own genre for the room. The assignment is random and never
+// derived from the bot's name, so two bots always cover different tastes.
 export function assignBotGenres(bots) {
-  const usedGenres = new Set();
+  const genres = shuffle(GENRE_KEYS);
 
-  return bots.map((bot) => {
-    const preferred = TASTE_BY_NAME.get(bot.name)
-      || GENRE_KEYS[hashName(bot.name) % GENRE_KEYS.length];
-    let genre = preferred;
-
-    if (usedGenres.has(genre)) {
-      const start = GENRE_KEYS.indexOf(genre);
-      for (let offset = 1; offset <= GENRE_KEYS.length; offset += 1) {
-        const candidate = GENRE_KEYS[(start + offset) % GENRE_KEYS.length];
-        if (!usedGenres.has(candidate)) {
-          genre = candidate;
-          break;
-        }
-      }
-    }
-
-    usedGenres.add(genre);
-    return { bot, genre };
-  });
+  return bots.map((bot, index) => ({
+    bot,
+    genre: genres[index % genres.length],
+  }));
 }

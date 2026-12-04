@@ -12,17 +12,19 @@ import {
 } from '../../src/services/deezerService.js';
 import { allocateDistinctTracks, trackKey } from '../../src/utils/tracks.js';
 
-test('bots get a stable and distinct musical genre', () => {
+test('bots get a valid and distinct musical genre', () => {
   const bots = BOT_NAMES_POOL.slice(0, 10).map((name) => ({ name }));
-  const first = assignBotGenres(bots);
-  const second = assignBotGenres(bots);
+  const assigned = assignBotGenres(bots);
 
-  assert.deepEqual(
-    first.map(({ genre }) => genre),
-    second.map(({ genre }) => genre)
-  );
-  assert.equal(new Set(first.map(({ genre }) => genre)).size, bots.length);
-  for (const { genre } of first) assert.ok(GENRE_KEYS.includes(genre));
+  assert.equal(new Set(assigned.map(({ genre }) => genre)).size, bots.length);
+  for (const { genre } of assigned) assert.ok(GENRE_KEYS.includes(genre));
+});
+
+test('bot genres are not tied to the bot name', () => {
+  const bots = Array.from({ length: 5 }, () => ({ name: 'Bot 1' }));
+  const assigned = assignBotGenres(bots);
+
+  assert.equal(new Set(assigned.map(({ genre }) => genre)).size, bots.length);
 });
 
 test('distinct track allocation never repeats a track between bots', () => {

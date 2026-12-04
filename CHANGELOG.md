@@ -3,11 +3,11 @@
 Toutes les évolutions notables de Cékikilami sont documentées ici.
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le versioning sémantique.
 
-## [1.0.0-beta.19] — 2026-12-03
+## [1.0.0-beta.19] — 2026-12-04
 
 ### Modifié
 
-- Chaque bot possède désormais un goût musical stable et distinct des autres bots du salon, au lieu d’un genre tiré au hasard à chaque partie.
+- Chaque bot reçoit désormais un goût musical propre et distinct des autres bots du salon, sans lien avec son prénom.
 - Les bots ne proposent plus deux fois le même morceau dans une partie et évitent de reprendre les titres déjà joués lors des sessions récentes.
 
 ## [1.0.0-beta.18] — 2026-11-25
